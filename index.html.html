@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>家事タイマー</title>
+<style>
+  body { font-family: sans-serif; background: #f4f7f6; color: #222; margin: 0; padding-bottom: 50px; }
+  header { background: #17252a; color: #fff; padding: 14px; text-align: center; font-weight: bold; }
+  .tabs { display: flex; background: #fff; border-bottom: 1px solid #ddd; }
+  .tab { flex: 1; padding: 12px; text-align: center; font-weight: bold; color: #777; cursor: pointer; }
+  .tab.active { color: #2b7a78; border-bottom: 3px solid #2b7a78; }
+  .box { max-width: 600px; margin: 0 auto; padding: 16px; }
+  .lbl { font-size: 0.85rem; color: #666; margin: 12px 0 8px; font-weight: bold; }
+  .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .p-btn { background: #fff; border: 1px solid #2b7a78; color: #2b7a78; padding: 8px 14px; border-radius: 20px; font-weight: bold; cursor: pointer; }
+  .form { display: flex; gap: 8px; margin-bottom: 16px; }
+  .form input { flex: 1; padding: 12px; border: 1px solid #ccc; border-radius: 8px; font-size: 16px; }
+  .form button { background: #2b7a78; color: #fff; border: none; padding: 0 18px; border-radius: 8px; font-weight: bold; cursor: pointer; }
+  .card { background: #fff; border-radius: 10px; padding: 14px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; border-left: 5px solid #2b7a78; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+  .card.paused { border-left-color: #bbb; opacity: 0.8; }
+  .clock { font-size: 1.5rem; font-weight: bold; margin-top: 4px; }
+  .btn { border: none; border-radius: 6px; padding: 8px 12px; font-weight: bold; cursor: pointer; margin-left: 4px; }
+  .btn-g { background: #eee; }
+  .btn-d { background: #e76f51; color: #fff; }
+  .sum { background: #17252a; color: #fff; border-radius: 10px; padding: 16px; text-align: center; margin-bottom: 14px; }
+  .sum-val { font-size: 1.8rem; font-weight: bold; margin-top: 4px; }
+  .stat { background: #fff; padding: 12px; border-radius: 8px; margin-bottom: 8px; }
+  .row { display: flex; justify-content: space-between; }
+  .bar { background: #eee; height: 8px; border-radius: 4px; overflow: hidden; margin-top: 6px; }
+  .fill { background: #2b7a78; height: 100%; }
+  .hide { display: none; }
+</style>
+</head>
+<body>
+
+<header>家事カウントアップ＆集計</header>
+<div class="tabs">
+  <div class="tab active" id="t1" onclick="showTab(1)">⏱ タイマー</div>
+  <div class="tab" id="t2" onclick="showTab(2)">📊 集計・履歴</div>
+</div>
+
+<div id="v1" class="box">
+  <div class="lbl">ワンタップ開始</div>
+  <div id="presets" class="presets"></div>
+  <div class="form">
+    <input type="text" id="inp" placeholder="家事名を入力">
+    <button type="button" id="addBtn">＋ 開始</button>
+  </div>
+  <div class="lbl">計測中の家事</div>
+  <div id="list"></div>
+</div>
+
+<div id="v2" class="box hide">
+  <div class="sum">
+    <div>今日の合計時間</div>
+    <div class="sum-val" id="total">0秒</div>
+  </div>
+  <div class="lbl">家事別の合計・平均</div>
+  <div id="stats"></div>
+  <div class="lbl">完了履歴（直近20件）</div>
+  <div id="hist"></div>
+  <button class="btn btn-g" style="width:100%;margin-top:16px;padding:12px;" onclick="csv()">📥 CSV出力</button>
+</div>
+
+<script>
+let presets = JSON.parse(localStorage.getItem('kp4')) || ['料理', '皿洗い', '洗濯', '掃除機', 'ゴミ出し', '送迎'];
+let timers = JSON.parse(localStorage.getItem('kt3')) || [];
+let logs = JSON.parse(localStorage.getItem('kl3')) || [];
+let seq = 1;
+
+function save() {
+  localStorage.setItem('kp4', JSON.stringify(presets));
+  localStorage.setItem('kt3', JSON.stringify(timers));
+  localStorage.setItem('kl3', JSON.stringify(logs));
+}
+
+function fmt(sec) {
+  const s = Math.floor(sec), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  const p = n => String(n).padStart(2, '0');
+  return h > 0 ? `${h}:${p(m)}:${p(r)}` : `${p(m)}:${p(r)}`;
+}
+
+function fmtJp(sec) {
+  const s = Math.floor(sec), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  if (h > 0) return `${h}時間${m}分`;
+  if (m > 0) return `${m}分${r}秒`;
+  return `${r}秒`;
+}
+
+function getSec(t) {
+  return t.run ? t.acc + (Date.now() - t.st) / 1000 : t.acc;
+}
+
+function start(name) {
+  const n = name.trim();
+  if (!n) return;
+  if (!presets.includes(n)) presets.push(n);
+  timers.unshift({ id: Date.now() + (seq++), name: n, acc: 0, st: Date.now(), run: true });
+  save(); drawPresets(); drawTimers();
+}
+
+document.getElementById('addBtn').onclick = function() {
+  const el = document.getElementById('inp');
+  start(el.value);
+  el.value = '';
+};
+
+function toggle(id) {
+  const t = timers.find(x => x.id === id);
+  if (!t) return;
+  if (t.run) { t.acc = getSec(t); t.run = false; }
+  else { t.st = Date.now(); t.run = true; }
+  save(); drawTimers();
+}
+
+function done(id) {
+  const i = timers.findIndex(x => x.id === id);
+  if (i === -1) return;
+  const t = timers[i];
+  logs.unshift({ name: t.name, sec: Math.max(1, Math.round(getSec(t))), at: new Date().toISOString() });
+  timers.splice(i, 1);
+  save(); drawTimers();
+}
+
+function delTimer(id) {
+  timers = timers.filter(x => x.id !== id);
+  save(); drawTimers();
+}
+
+function drawPresets() {
+  const box = document.getElementById('presets');
+  box.innerHTML = '';
+  presets.forEach(n => {
+    const b = document.createElement('button');
+    b.className = 'p-btn';
+    b.textContent = '▶ ' + n;
+    b.onclick = () => start(n);
+    box.appendChild(b);
+  });
+}
+
+function drawTimers() {
+  const box = document.getElementById('list');
+  if (!timers.length) {
+    box.innerHTML = '<p style="color:#888;text-align:center;padding:20px;">計測中の家事はありません</p>';
+    return;
+  }
+  box.innerHTML = timers.map(t => `
+    <div class="card ${t.run ? '' : 'paused'}">
+      <div><strong>${t.name}</strong><div class="clock" id="c_${t.id}">${fmt(getSec(t))}</div></div>
+      <div>
+        <button class="btn btn-g" onclick="toggle(${t.id})">${t.run ? '停止' : '再開'}</button>
+        <button class="btn btn-d" onclick="done(${t.id})">完了</button>
+        <button class="btn btn-g" onclick="delTimer(${t.id})">✕</button>
+      </div>
+    </div>`).join('');
+}
+
+setInterval(() => {
+  timers.forEach(t => {
+    if (t.run) {
+      const el = document.getElementById('c_' + t.id);
+      if (el) el.textContent = fmt(getSec(t));
+    }
+  });
+}, 500);
+
+function showTab(n) {
+  document.getElementById('t1').classList.toggle('active', n === 1);
+  document.getElementById('t2').classList.toggle('active', n === 2);
+  document.getElementById('v1').classList.toggle('hide', n !== 1);
+  document.getElementById('v2').classList.toggle('hide', n !== 2);
+  if (n === 2) drawReport();
+}
+
+function drawReport() {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const tLogs = logs.filter(l => new Date(l.at).getTime() >= today);
+  const tSec = tLogs.reduce((s, x) => s + x.sec, 0);
+  document.getElementById('total').textContent = fmtJp(tSec);
+
+  const map = {};
+  logs.forEach(x => {
+    if (!map[x.name]) map[x.name] = { c: 0, s: 0 };
+    map[x.name].c++; map[x.name].s += x.sec;
+  });
+  const allSec = logs.reduce((s, x) => s + x.sec, 0);
+  const sorted = Object.entries(map).sort((a, b) => b[1].s - a[1].s);
+  document.getElementById('stats').innerHTML = sorted.length ? sorted.map(([n, d]) => {
+    const pct = allSec ? Math.round((d.s / allSec) * 100) : 0;
+    return `<div class="stat"><div class="row"><strong>${n}</strong><span>${fmtJp(d.s)} (${pct}%)</span></div>
+      <div class="row" style="font-size:0.8rem;color:#666;"><span>累計${d.c}回</span><span>平均 ${fmtJp(d.s / d.c)}</span></div>
+      <div class="bar"><div class="fill" style="width:${pct}%"></div></div></div>`;
+  }).join('') : '<p style="color:#888;text-align:center;">記録なし</p>';
+
+  document.getElementById('hist').innerHTML = logs.slice(0, 20).map(x => {
+    const d = new Date(x.at);
+    return `<div class="stat row"><span>${x.name} <small style="color:#888">(${d.getMonth()+1}/${d.getDate()})</small></span><strong>${fmtJp(x.sec)}</strong></div>`;
+  }).join('');
+}
+
+function csv() {
+  if (!logs.length) return alert('データなし');
+  const txt = '\uFEFF日時,家事名,秒数\n' + logs.map(l => `"${new Date(l.at).toLocaleString()}","${l.name}",${l.sec}`).join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([txt], { type: 'text/csv' }));
+  a.download = 'kaji.csv'; a.click();
+}
+
+drawPresets();
+drawTimers();
+</script>
+</body>
+</html>
+
